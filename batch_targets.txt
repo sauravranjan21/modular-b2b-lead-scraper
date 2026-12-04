@@ -1,0 +1,4 @@
+# Format: niche | city | max_results (optional)
+# Lines starting with # are ignored
+dentists | Austin, TX | 3
+dentists | London, UK | 3

@@ -53,13 +53,16 @@ def clean_and_deduplicate_leads(leads):
         phone = clean_phone(lead.get("phone", ""))
         website = normalize_whitespace(lead.get("website", ""))
         email = prioritize_emails(lead.get("email", ""), website)
+        instagram = normalize_whitespace(lead.get("instagram", ""))
+        linkedin = normalize_whitespace(lead.get("linkedin", ""))
+        facebook = normalize_whitespace(lead.get("facebook", ""))
+        whatsapp = normalize_whitespace(lead.get("whatsapp", ""))
         address = normalize_whitespace(lead.get("address", ""))
         category = normalize_whitespace(lead.get("category", ""))
         rating = normalize_whitespace(lead.get("rating", ""))
         source = normalize_whitespace(lead.get("source", "Google Maps"))
         maps_url = normalize_whitespace(lead.get("maps_url", ""))
 
-        # Build deduplication keys (name + phone digits, or exact maps URL)
         digits = phone_digits(phone)
         dedup_key = (name.lower(), digits) if digits else (name.lower(), address.lower())
 
@@ -75,6 +78,10 @@ def clean_and_deduplicate_leads(leads):
                 "phone": phone,
                 "email": email,
                 "website": website,
+                "instagram": instagram,
+                "linkedin": linkedin,
+                "facebook": facebook,
+                "whatsapp": whatsapp,
                 "address": address,
                 "source": source,
                 "maps_url": maps_url,

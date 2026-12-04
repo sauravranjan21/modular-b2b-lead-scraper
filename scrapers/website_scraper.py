@@ -48,6 +48,21 @@ JUNK_DOMAINS = {
 }
 
 CONTACT_KEYWORDS = ("contact", "about", "reach", "connect", "enquiry", "inquiry")
+SOCIAL_KEYS = ("instagram", "linkedin", "facebook", "whatsapp")
+
+SOCIAL_IGNORE_PARTS = (
+    "/sharer",
+    "/share.php",
+    "/share?",
+    "/dialog/",
+    "/plugins/",
+    "/intent/",
+    "/sharing/",
+    "facebook.com/tr",
+    "instagram.com/p/",
+    "instagram.com/reel/",
+    "instagram.com/explore/",
+)
 
 
 def is_skippable_url(url):
@@ -75,6 +90,53 @@ def is_valid_email(email):
     return True
 
 
+def classify_social_url(raw_url):
+    """Return (platform, clean_url) if raw_url is a valid business social link."""
+    if not raw_url:
+        return None, ""
+
+    url = raw_url.strip()
+    if url.startswith("//"):
+        url = "https:" + url
+    if not url.startswith(("http://", "https://")):
+        return None, ""
+
+    lower = url.lower()
+    if any(bad in lower for bad in SOCIAL_IGNORE_PARTS):
+        return None, ""
+
+    parsed = urllib.parse.urlparse(url)
+    domain = parsed.netloc.lower().replace("www.", "")
+    path = parsed.path.strip("/")
+
+    # WhatsApp links (keep query string for api.whatsapp.com/send?phone=...)
+    if domain == "wa.me" or domain.endswith("whatsapp.com"):
+        if domain == "wa.me" and not path:
+            return None, ""
+        clean = url.split("#")[0].strip()
+        return "whatsapp", clean
+
+    # Strip tracking query params for IG, LinkedIn, and Facebook
+    clean = f"{parsed.scheme}://{parsed.netloc}{parsed.path}".rstrip("/")
+
+    if domain.endswith("instagram.com"):
+        if not path or path.lower() in ("accounts", "about", "developer"):
+            return None, ""
+        return "instagram", clean
+
+    if domain.endswith("linkedin.com"):
+        if not path or not (path.startswith("company/") or path.startswith("in/")):
+            return None, ""
+        return "linkedin", clean
+
+    if domain.endswith("facebook.com") or domain == "fb.com":
+        if not path or path.lower() in ("home.php", "login.php", "privacy", "policies"):
+            return None, ""
+        return "facebook", clean
+
+    return None, ""
+
+
 def fetch_html(session, url):
     """Fetch a webpage's HTML safely with an SSL fallback for older business sites."""
     try:
@@ -96,22 +158,20 @@ def fetch_html(session, url):
     return resp.text
 
 
-def extract_emails_from_html(html):
+def extract_emails_from_html(html, soup=None):
     """Extract clean, unique email addresses from mailto links and page text."""
     if not html:
         return set()
 
-    soup = BeautifulSoup(html, "html.parser")
+    soup = soup or BeautifulSoup(html, "html.parser")
     found = set()
 
-    # 1. Check explicit mailto: links first
     for tag in soup.select('a[href^="mailto:"]'):
         href = tag.get("href", "")
         raw = href.replace("mailto:", "").split("?")[0].strip()
         if is_valid_email(raw):
             found.add(raw.lower())
 
-    # 2. Scan visible page text and raw HTML
     for match in EMAIL_REGEX.findall(soup.get_text(" ")):
         if is_valid_email(match):
             found.add(match.lower())
@@ -123,12 +183,29 @@ def extract_emails_from_html(html):
     return found
 
 
-def find_contact_pages(html, base_url):
+def extract_socials_from_soup(soup, base_url):
+    """Extract Instagram, LinkedIn, Facebook, and WhatsApp links from a parsed page."""
+    socials = {key: "" for key in SOCIAL_KEYS}
+    if not soup:
+        return socials
+
+    for tag in soup.find_all("a", href=True):
+        href = tag["href"].strip()
+        if not href or href.startswith(("mailto:", "tel:", "javascript:", "#")):
+            continue
+        full_url = urllib.parse.urljoin(base_url, href)
+        platform, clean_url = classify_social_url(full_url)
+        if platform and not socials[platform]:
+            socials[platform] = clean_url
+
+    return socials
+
+
+def find_contact_pages(soup, base_url):
     """Find up to 2 internal Contact/About links on the same domain."""
-    if not html:
+    if not soup:
         return []
 
-    soup = BeautifulSoup(html, "html.parser")
     base_domain = urllib.parse.urlparse(base_url).netloc.lower()
     contact_urls = []
     seen = {base_url.rstrip("/")}
@@ -151,10 +228,18 @@ def find_contact_pages(html, base_url):
     return contact_urls
 
 
-def scrape_emails_from_website(url, session=None):
-    """Scrape emails from a business homepage and its Contact/About pages."""
+def scrape_website_contacts(url, session=None):
+    """Scrape emails and social links from a business homepage and Contact/About pages."""
+    socials = {key: "" for key in SOCIAL_KEYS}
+
+    # If the business listed a social profile as its website, capture it directly
+    direct_platform, direct_url = classify_social_url(url)
+    if direct_platform:
+        socials[direct_platform] = direct_url
+        return [], socials
+
     if is_skippable_url(url):
-        return []
+        return [], socials
 
     own_session = session is None
     if own_session:
@@ -165,63 +250,90 @@ def scrape_emails_from_website(url, session=None):
     try:
         homepage_html = fetch_html(session, url)
         if not homepage_html:
-            return []
+            return [], socials
 
-        emails.update(extract_emails_from_html(homepage_html))
+        soup = BeautifulSoup(homepage_html, "html.parser")
+        emails.update(extract_emails_from_html(homepage_html, soup=soup))
+        page_socials = extract_socials_from_soup(soup, url)
+        for key, val in page_socials.items():
+            if val and not socials[key]:
+                socials[key] = val
 
-        # If homepage had no email, check Contact/About pages
+        # Check Contact/About pages if email is still missing
         if not emails:
-            for sub_url in find_contact_pages(homepage_html, url):
+            for sub_url in find_contact_pages(soup, url):
                 sub_html = fetch_html(session, sub_url)
-                emails.update(extract_emails_from_html(sub_html))
+                if not sub_html:
+                    continue
+                sub_soup = BeautifulSoup(sub_html, "html.parser")
+                emails.update(extract_emails_from_html(sub_html, soup=sub_soup))
+                sub_socials = extract_socials_from_soup(sub_soup, sub_url)
+                for key, val in sub_socials.items():
+                    if val and not socials[key]:
+                        socials[key] = val
                 if emails:
                     break
     finally:
         if own_session:
             session.close()
 
-    return sorted(emails)
+    return sorted(emails), socials
 
 
-def enrich_leads_with_emails(leads):
-    """Visit each lead's website and add any newly discovered emails without losing existing ones."""
-    print(f"\n[Website] Scanning websites for {len(leads)} leads...")
+def enrich_leads(leads):
+    """Enrich each lead with website emails and social media links."""
+    print(f"\n[Website] Scanning websites for emails & social links ({len(leads)} leads)...")
     session = requests.Session()
     session.headers.update(config.HEADERS)
 
     try:
         for index, lead in enumerate(leads, start=1):
-            existing = [
+            for key in SOCIAL_KEYS:
+                lead.setdefault(key, "")
+
+            existing_emails = [
                 e.strip().lower()
                 for e in (lead.get("email") or "").split(",")
                 if e.strip()
             ]
             website = lead.get("website", "")
 
-            if is_skippable_url(website):
-                status = ", ".join(existing) if existing else "Skipped (no website)"
+            if not website:
+                status = ", ".join(existing_emails) if existing_emails else "Skipped (no website)"
                 print(f"  [{index}/{len(leads)}] {lead['name']} -> {status}")
                 continue
 
-            scraped = scrape_emails_from_website(website, session=session)
-            merged = list(dict.fromkeys(existing + scraped))
-            lead["email"] = ", ".join(merged[:2])
+            scraped_emails, found_socials = scrape_website_contacts(website, session=session)
+            merged_emails = list(dict.fromkeys(existing_emails + scraped_emails))
+            lead["email"] = ", ".join(merged_emails[:2])
 
-            status = lead["email"] if lead["email"] else "No email found"
-            print(f"  [{index}/{len(leads)}] {lead['name']} -> {status}")
+            for key in SOCIAL_KEYS:
+                if found_socials[key] and not lead[key]:
+                    lead[key] = found_socials[key]
+
+            found_social_names = [k for k in SOCIAL_KEYS if lead[k]]
+            email_display = lead["email"] if lead["email"] else "No email"
+            social_display = ", ".join(found_social_names) if found_social_names else "No socials"
+            print(
+                f"  [{index}/{len(leads)}] {lead['name']} -> "
+                f"Email: {email_display} | Socials: {social_display}"
+            )
     finally:
         session.close()
 
     return leads
 
 
+# Backward-compatible alias
+enrich_leads_with_emails = enrich_leads
+
+
 if __name__ == "__main__":
-    # Quick test using the real websites from your Maps test
     test_sites = [
-        "https://executiveimplantdentalclinic.com/",
-        "http://www.careredefined.in/",
+        "https://austincosmetic.com",
+        "https://www.blvddentistry.com/",
         "https://www.instagram.com/invites/contact/?i=1vhfquqj0yl25&utm_content=nae6buy",
     ]
     for site in test_sites:
-        found = scrape_emails_from_website(site)
-        print(f"{site} => {found}")
+        emails, socials = scrape_website_contacts(site)
+        print(f"{site}\n  Emails : {emails}\n  Socials: {socials}")

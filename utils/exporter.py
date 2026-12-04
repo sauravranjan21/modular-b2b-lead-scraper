@@ -14,11 +14,14 @@ COLUMNS = [
     ("phone", "Phone"),
     ("email", "Email"),
     ("website", "Website"),
+    ("instagram", "Instagram"),
+    ("linkedin", "LinkedIn"),
+    ("facebook", "Facebook"),
+    ("whatsapp", "WhatsApp"),
     ("address", "Address"),
     ("source", "Source"),
-    ("maps_url", "Maps URL"),
+    ("maps_url", "Profile URL"),
 ]
-
 
 def make_base_filename(niche, city):
     """Create a clean, timestamped filename like dentists_noida_20261205_0155."""
