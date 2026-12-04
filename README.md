@@ -37,8 +37,8 @@ lead_scraper/
 
 1. **Clone the repository**
    ```powershell
-   git clone [https://github.com/](https://github.com/)<your-username>/<your-repo-name>.git
-   cd <your-repo-name>
+   git clone https://github.com/sauravranjan21/modular-b2b-lead-scraper.git
+   cd modular-b2b-lead-scraper
    ```
 
 2. **Create and activate a virtual environment**
