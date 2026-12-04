@@ -184,20 +184,29 @@ def scrape_emails_from_website(url, session=None):
 
 
 def enrich_leads_with_emails(leads):
-    """Visit each lead's website and populate its email field."""
+    """Visit each lead's website and add any newly discovered emails without losing existing ones."""
     print(f"\n[Website] Scanning websites for {len(leads)} leads...")
     session = requests.Session()
     session.headers.update(config.HEADERS)
 
     try:
         for index, lead in enumerate(leads, start=1):
+            existing = [
+                e.strip().lower()
+                for e in (lead.get("email") or "").split(",")
+                if e.strip()
+            ]
             website = lead.get("website", "")
+
             if is_skippable_url(website):
-                print(f"  [{index}/{len(leads)}] {lead['name']} -> Skipped (no website)")
+                status = ", ".join(existing) if existing else "Skipped (no website)"
+                print(f"  [{index}/{len(leads)}] {lead['name']} -> {status}")
                 continue
 
-            emails = scrape_emails_from_website(website, session=session)
-            lead["email"] = ", ".join(emails[:2])
+            scraped = scrape_emails_from_website(website, session=session)
+            merged = list(dict.fromkeys(existing + scraped))
+            lead["email"] = ", ".join(merged[:2])
+
             status = lead["email"] if lead["email"] else "No email found"
             print(f"  [{index}/{len(leads)}] {lead['name']} -> {status}")
     finally:
