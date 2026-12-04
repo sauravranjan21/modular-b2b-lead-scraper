@@ -1,5 +1,6 @@
 import argparse
 import os
+import sys
 
 import config
 from scrapers.maps_scraper import scrape_google_maps
@@ -44,6 +45,11 @@ def parse_args():
         "--show-browser",
         action="store_true",
         help="Run Chrome visibly instead of headless mode (Google Maps only)",
+    )
+    parser.add_argument(
+        "--menu",
+        action="store_true",
+        help="Launch the interactive menu",
     )
     return parser.parse_args()
 
@@ -128,7 +134,7 @@ def print_summary(clean_leads, csv_path, xlsx_path):
 
 def run_pipeline(niche, city, max_results, source="maps", headless=True):
     """Run a single niche + city pipeline."""
-    print("=" * 60)
+    print("\n" + "=" * 60)
     print(
         f"Lead Scraper | Source: {source} | Niche: {niche} | "
         f"City: {city} | Max: {max_results}"
@@ -153,7 +159,7 @@ def run_batch(batch_file, default_max, source="maps", headless=True):
         print("[Batch] No valid targets to run.")
         return
 
-    print("=" * 60)
+    print("\n" + "=" * 60)
     print(f"BATCH MODE | Source: {source} | Targets: {len(targets)}")
     print("=" * 60)
 
@@ -174,8 +180,111 @@ def run_batch(batch_file, default_max, source="maps", headless=True):
     print_summary(clean_leads, csv_path, xlsx_path)
 
 
+def prompt_source():
+    """Ask the user to pick a lead source."""
+    print("\nSelect Lead Source:")
+    print("  1. Google Maps (Best for local businesses & ratings)")
+    print("  2. OpenStreetMap Directory (Fast, zero-browser, US/UK/Global)")
+    print("  3. Both (Maximum leads, auto-deduplicated)")
+
+    source_map = {"1": "maps", "2": "directory", "3": "both"}
+    while True:
+        choice = input("Enter choice [1-3] (default 1): ").strip() or "1"
+        if choice in source_map:
+            return source_map[choice]
+        print("Invalid choice. Please enter 1, 2, or 3.")
+
+
+def prompt_int(label, default_value):
+    """Safely ask for a positive integer with a default fallback."""
+    while True:
+        raw = input(f"{label} (default {default_value}): ").strip()
+        if not raw:
+            return default_value
+        if raw.isdigit() and int(raw) > 0:
+            return int(raw)
+        print("Please enter a positive number.")
+
+
+def prompt_browser_mode(source):
+    """Ask whether to run Chrome visibly when Google Maps is selected."""
+    if source == "directory":
+        return True
+    show = input("Show Chrome browser while scraping? [y/N]: ").strip().lower()
+    return show not in ("y", "yes")
+
+
+def run_interactive_menu():
+    """Launch a simple interactive menu for non-technical users."""
+    while True:
+        print("\n" + "=" * 60)
+        print("        MODULAR B2B LEAD SCRAPER - INTERACTIVE MENU")
+        print("=" * 60)
+        print("  1. Single Search (One Niche + One City)")
+        print("  2. Batch Search  (Multiple Targets from File)")
+        print("  3. Exit")
+        print("=" * 60)
+
+        choice = input("Choose an option [1-3]: ").strip()
+
+        if choice == "1":
+            source = prompt_source()
+            niche = input(
+                f"Enter niche (default '{config.SEARCH_NICHE}'): "
+            ).strip() or config.SEARCH_NICHE
+            city = input(
+                f"Enter city (default '{config.SEARCH_CITY}'): "
+            ).strip() or config.SEARCH_CITY
+            max_results = prompt_int("Max leads per source", config.MAX_RESULTS)
+            headless = prompt_browser_mode(source)
+
+            run_pipeline(
+                niche=niche,
+                city=city,
+                max_results=max_results,
+                source=source,
+                headless=headless,
+            )
+
+        elif choice == "2":
+            source = prompt_source()
+            batch_file = input(
+                "Batch file path (default 'batch_targets.txt'): "
+            ).strip() or "batch_targets.txt"
+            default_max = prompt_int("Default max leads per target", config.MAX_RESULTS)
+            headless = prompt_browser_mode(source)
+
+            run_batch(
+                batch_file=batch_file,
+                default_max=default_max,
+                source=source,
+                headless=headless,
+            )
+
+        elif choice == "3":
+            print("Goodbye!")
+            break
+        else:
+            print("Invalid option. Please enter 1, 2, or 3.")
+
+
 def main():
+    # Launch interactive menu automatically when run with no CLI flags
+    if len(sys.argv) == 1:
+        try:
+            run_interactive_menu()
+        except KeyboardInterrupt:
+            print("\nCancelled by user.")
+        return
+
     args = parse_args()
+    if args.menu:
+        try:
+            run_interactive_menu()
+        except KeyboardInterrupt:
+            print("\nCancelled by user.")
+        return
+
     headless = not args.show_browser if args.show_browser else config.HEADLESS
 
     if args.batch:
